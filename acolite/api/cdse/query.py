@@ -182,7 +182,7 @@ def query(scene = None, collection = None, product = None,
 
     ## query url
     response = requests.get(query)
-    print('Status code {}'.format(response.status_code))
+    if verbosity > 2: print('Status code {}'.format(response.status_code))
     results = response.json()
 
     if 'value' in results:
