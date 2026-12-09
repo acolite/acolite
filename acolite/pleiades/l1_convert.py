@@ -18,6 +18,7 @@
 ##                                updated data reading and added half pixel to nc_projection
 ##                2026-04-07 (QV) changed tile data test
 ##                2026-07-30 (QV) skip tile if missing
+##                2026-12-09 (QV) updated pan subsetting
 
 def l1_convert(inputfile, output = None, settings = None):
 
@@ -388,8 +389,9 @@ def l1_convert(inputfile, output = None, settings = None):
                                 pandims = pansub[3], pansub[2]
 
                             print('Reading band {} from {}'.format(b, pifile))
+
                             ## read data
-                            data = ac.shared.read_band(pifile, idx=1, sub=pansub_tile)
+                            data = ac.shared.read_band(pifile, idx = 1, sub = pansub_tile)
                             try:
                                 dct_pan = ac.shared.projection_read(pifile, use_world_transform = False)
                                 #c_projection_pan = ac.shared.projection_netcdf(dct_pan, add_half_pixel = add_half_pixel)
@@ -471,14 +473,21 @@ def l1_convert(inputfile, output = None, settings = None):
                             ## mask data before zooming
                             dmin = np.nanmin(data)
                             data[np.isnan(data)] = 0
-                            data = scipy.ndimage.zoom(data, 0.25, order=1)
+
+                            ## pan to ms ratio
+                            pr = 0.25
+
+                            ## subset to align pan and ms grids if pan data not an exact multiple
+                            ## this is not perfect but at least does not break because there is an extra pixel in either dimension
+                            ps = [0, -(pandims[0] % int(1/pr)), 0, -(pandims[1] % int(1/pr))]
+
+                            ## zoom to ms resolution
+                            data = scipy.ndimage.zoom(data[ps[0]:ps[1], ps[2]:ps[3]], pr, order = 1)
                             data[data<dmin] = np.nan
                             data[data==dmin] = np.nan
 
                         cur_shape = data.shape
-                        print(dims)
-                        print(cur_shape)
-                        print(tile_row_off,tile_col_off)
+
                         if cur_shape != dims:
                             data_full = np.zeros(dims)+np.nan
                             data_full[tile_row_off:tile_row_off+cur_shape[0],
