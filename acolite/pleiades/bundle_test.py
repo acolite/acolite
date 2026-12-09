@@ -13,6 +13,7 @@
 ##                2026-04-07 (QV) added file directory test, changed logic for tiles with individual meta files
 ##                2026-04-08 (QV) skip individual tile meta files
 ##                2026-07-30 (QV) moved up components
+##                2026-12-08 (QV) added GEOSENSOR component
 
 def bundle_test(file_, listpan=True):
     import os, sys, fnmatch
@@ -48,7 +49,7 @@ def bundle_test(file_, listpan=True):
                 node = t.getElementsByTagName('COMPONENT_PATH')
                 if len(node) > 0: path = node[0].attributes['href'].value
                 tmp = title.split(' ')
-                if tmp[0] not in ['SENSOR', 'ORTHO', 'SYSTEM_ORTHO', 'SYSTEM_SENSOR']: continue
+                if tmp[0] not in ['SENSOR', 'ORTHO', 'SYSTEM_ORTHO', 'SYSTEM_SENSOR', 'GEOSENSOR']: continue
                 dtype = tmp[1]
                 dataset = tmp[2]
                 components.append({'title':title,'path':path, 'type': dtype, 'dataset': dataset})
