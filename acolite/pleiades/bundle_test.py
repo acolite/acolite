@@ -13,7 +13,7 @@
 ##                2026-04-07 (QV) added file directory test, changed logic for tiles with individual meta files
 ##                2026-04-08 (QV) skip individual tile meta files
 ##                2026-07-30 (QV) moved up components
-##                2026-12-08 (QV) added GEOSENSOR component
+##                2026-12-08 (QV) added GEOSENSOR component, moved components up more
 
 def bundle_test(file_, listpan=True):
     import os, sys, fnmatch
@@ -34,13 +34,15 @@ def bundle_test(file_, listpan=True):
     img_file=[]
     sub_file = []
 
+    ## list to track image components
+    components = []
+
     ## bundle metadata
     meta_matches = ['VOL_PHR.XML', 'SPOT_VOL.XML', 'VOL_PNEO.XML', 'MTD_TL.XML']
     for i, fname in enumerate(os.listdir(file)):
         fname_ = fname.upper()
 
         ## bundle metadata
-        components = []
         if any([fnmatch.fnmatch(fname_,mm) for mm in meta_matches]):
             xmldoc = minidom.parse('{}/{}'.format(file,fname))
             for t in xmldoc.getElementsByTagName('Component'):
