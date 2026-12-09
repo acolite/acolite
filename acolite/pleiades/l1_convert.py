@@ -375,8 +375,12 @@ def l1_convert(inputfile, output = None, settings = None):
                                     print("Could not determine projection from {} error {}".format(ifile_, type(err)))
                                     pass
                         else:
-                            if pmeta is None: continue
                             if setu['pleiades_skip_pan']: continue
+                            if pmeta is None:
+                                if not setu['pleiades_skip_pan']:
+                                    print('Could not idendify PAN file for {}'.format(bundle))
+                                continue
+
                             pan = True
                             if sub is None:
                                 pandims = int(pmeta['NROWS']), int(pmeta['NCOLS'])
