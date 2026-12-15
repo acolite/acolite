@@ -229,6 +229,9 @@ def query(sensor, lon = None, lat = None, scene = None, start_date = None, end_d
     local_files = []
     for i, url in enumerate(urls):
         scene = os.path.basename(url)
+        if scene != files[i]: ## remove extension
+            scene, ext = os.path.splitext(scene)
+
         if scene != files[i]:
             if verbosity > 1:
                 print('URL does not match scene')
