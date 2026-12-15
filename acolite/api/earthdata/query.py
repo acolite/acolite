@@ -12,7 +12,7 @@
 ##                2025-09-11 (QV) added test for L1B and L1C collections
 ##                2026-05-26 (QV) switched to tomllib for collections
 ##                2026-09-28 (QV) added L3 and regex_filter
-##                2026-12-15 (QV) added EMIT toml file, emit_version, level2
+##                2026-12-15 (QV) added EMIT toml file, emit_version, level2, added page_size
 
 def query(sensor, lon = None, lat = None, scene = None, start_date = None, end_date = None, api = 'atom', verbosity = 5,
           download = False, local_directory = None, override = False,
@@ -21,7 +21,7 @@ def query(sensor, lon = None, lat = None, scene = None, start_date = None, end_d
           emit_version = 'V002',
           level2_type = 'AOP', ## for PACE L2 AOP data
           level3_type = 'AOP', ## for PACE L3 AOP data
-          filter_regex = None,
+          filter_regex = None, page_size = 100,
           envisat_meris_resolution = 'FRS', envisat_meris_version = 'v4.0',
           filter_time = True, filter_time_range = [11, 14]): ## time filter for viirs to be implemented
 
@@ -197,7 +197,7 @@ def query(sensor, lon = None, lat = None, scene = None, start_date = None, end_d
                                                     end_date = end_date, datacenter = datacenter[di])
         elif api == 'json':
             query_url = ac.api.earthdata.url_json(collection_id[di], lat, lon, scene = scene,
-                                                    start_date = start_date, end_date = end_date)
+                                                    start_date = start_date, end_date = end_date, page_size = page_size)
         if verbosity > 3: print(query_url)
 
         ## get scenes and urls from query url

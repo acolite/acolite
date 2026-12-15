@@ -5,8 +5,9 @@
 ## modifications: 2024-04-15 (QV) renamed from query
 ##                2024-04-28 (QV) added as acolite function, renamed from query_json, added scene search option
 ##                2025-02-12 (QV) added option to specify lon, lat bounding box
+##                2026-12-15 (QV) added page_size
 
-def url_json(collection_id, lat, lon, scene = None, start_date = None, end_date = None, limit = None,
+def url_json(collection_id, lat, lon, scene = None, start_date = None, end_date = None, limit = None, page_size = None,
           query_base = 'https://cmr.earthdata.nasa.gov:443/search/granules.json',
           ): # nresults = 1000, radius = 1000 not used at the moment
 
@@ -48,5 +49,8 @@ def url_json(collection_id, lat, lon, scene = None, start_date = None, end_date 
             temporal[1] = '{}Z'.format(edate.isoformat())
         query_url += '&temporal={}'.format(','.join([str(v) for v in temporal]))
 
+        if page_size is not None:
+            query_url += '&page_size={:.0f}'.format(page_size)
+            
     query_url=query_url.replace(' ', '%20')
     return(query_url)
