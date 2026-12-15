@@ -12,10 +12,10 @@
 ##                2025-09-11 (QV) added test for L1B and L1C collections
 ##                2026-05-26 (QV) switched to tomllib for collections
 ##                2026-09-28 (QV) added L3 and regex_filter
-##                2026-12-15 (QV) added EMIT toml file, emit_version, level2, added page_size
+##                2026-12-15 (QV) added EMIT toml file, emit_version, level2, added page_size, download_only_matched
 
 def query(sensor, lon = None, lat = None, scene = None, start_date = None, end_date = None, api = 'atom', verbosity = 5,
-          download = False, local_directory = None, override = False,
+          download = False, download_only_matched = False, local_directory = None, override = False,
           dataset = None, datacenter = None, collection_id = None,
           pace_oci_nrt = False, pace_oci_version = 'v3.0', pace_oci_level = 'L1B', level2 = False,
           emit_version = 'V002',
@@ -237,7 +237,7 @@ def query(sensor, lon = None, lat = None, scene = None, start_date = None, end_d
                 print('URL does not match scene')
                 print(url)
                 print(files[i], scene)
-            continue
+            if download_only_matched: continue
 
         ## local file path
         file = '{}/{}'.format(local_directory, os.path.basename(url))
