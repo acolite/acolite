@@ -12,11 +12,13 @@
 ##                2025-09-11 (QV) added test for L1B and L1C collections
 ##                2026-05-26 (QV) switched to tomllib for collections
 ##                2026-09-28 (QV) added L3 and regex_filter
+##                2026-12-15 (QV) added EMIT toml file, emit_version, level2
 
 def query(sensor, lon = None, lat = None, scene = None, start_date = None, end_date = None, api = 'atom', verbosity = 5,
           download = False, local_directory = None, override = False,
           dataset = None, datacenter = None, collection_id = None,
           pace_oci_nrt = False, pace_oci_version = 'v3.0', pace_oci_level = 'L1B', level2 = False,
+          emit_version = 'V002',
           level2_type = 'AOP', ## for PACE L2 AOP data
           level3_type = 'AOP', ## for PACE L3 AOP data
           filter_regex = None,
@@ -127,8 +129,14 @@ def query(sensor, lon = None, lat = None, scene = None, start_date = None, end_d
                  return
 
         elif sensoru in ['EMIT', 'ISS_EMIT']:
-            collection_id = []
-            collection_id.append('C2408009906-LPCLOUD') ## L1B OBS and RAD (in same collection)
+            ## read collection ids
+            with open('{}/API/iss_emit_collection_id.toml'.format(ac.config['data_dir']), 'rb') as f:
+                iss_emit_collection_id = tomllib.load(f)
+
+            ## select collection id
+            dataset = 'L1B' if not level2 else 'L2A'
+            collection_id = iss_emit_collection_id[emit_version][dataset]
+
             api = 'json'
             if scene is not None:
                  print('Scene retrieval for EMIT not yet implemented')
