@@ -7,8 +7,9 @@
 ##                2025-02-04 (QV) improved settings handling
 ##                2025-02-10 (QV) check for rad/obs files, cleaned up settings use, output naming
 ##                2025-03-27 (QV) added subsetting support
+##                2026-12-15 (QV) added L2A conversion support
 
-def l1_convert(inputfile, output=None, settings = None):
+def l1_convert(inputfile, output = None, settings = None):
     import netCDF4, os
     import dateutil.parser
     import numpy as np
@@ -47,11 +48,23 @@ def l1_convert(inputfile, output=None, settings = None):
         bd = os.path.dirname(bundle)
         bn = os.path.basename(bundle)
         if 'EMIT_L1B_OBS' in bn:
+            level = 1
             obs_file = '{}/{}'.format(bd, bn)
             rad_file = '{}/{}'.format(bd, bn.replace('EMIT_L1B_OBS', 'EMIT_L1B_RAD'))
         if 'EMIT_L1B_RAD' in bn:
+            level = 1
             obs_file = '{}/{}'.format(bd, bn.replace('EMIT_L1B_RAD', 'EMIT_L1B_OBS'))
             rad_file = '{}/{}'.format(bd, bn)
+        if 'EMIT_L2A_RFL_' in bn:
+            level = 2
+            obs_file = '{}/{}'.format(bd, bn)
+            rad_file = '{}/{}'.format(bd, bn)
+
+        if level == 1:
+            acolite_file_type = 'L1R'
+        elif level == 2:
+            acolite_file_type = 'L2A'
+
         if setu['verbosity'] > 1:
             print('Selected RAD file: {}'.format(rad_file))
             print('Selected OBS file: {}'.format(obs_file))
@@ -61,6 +74,10 @@ def l1_convert(inputfile, output=None, settings = None):
             continue
         if not os.path.exists(rad_file):
             print('RAD file missing: {}'.format(rad_file))
+            continue
+
+        if (level == 2) & (setu['convert_l2'] is False):
+            print('EMIT L2A file, but convert_l2=False')
             continue
 
         ## open metadata
@@ -90,19 +107,20 @@ def l1_convert(inputfile, output=None, settings = None):
             #band_data = {k:dsb[k][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]].data for k in dsb.variables.keys()}
 
         ## read geometry
-        with netCDF4.Dataset(obs_file) as ds:
-            obs_datasets = ds['sensor_band_parameters']['observation_bands'][:]
-            geom = {}
-            if sub is None:
-                geom['vaa'] = ds['obs'][:,:, 1]
-                geom['vza'] = ds['obs'][:,:, 2]
-                geom['saa'] = ds['obs'][:,:, 3]
-                geom['sza'] = ds['obs'][:,:, 4]
-            else:
-                geom['vaa'] = ds['obs'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2], 1]
-                geom['vza'] = ds['obs'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2], 2]
-                geom['saa'] = ds['obs'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2], 3]
-                geom['sza'] = ds['obs'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2], 4]
+        if level == 1:
+            with netCDF4.Dataset(obs_file) as ds:
+                #obs_datasets = ds['sensor_band_parameters']['observation_bands'][:]
+                geom = {}
+                if sub is None:
+                    geom['vaa'] = ds['obs'][:,:, 1]
+                    geom['vza'] = ds['obs'][:,:, 2]
+                    geom['saa'] = ds['obs'][:,:, 3]
+                    geom['sza'] = ds['obs'][:,:, 4]
+                else:
+                    geom['vaa'] = ds['obs'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2], 1]
+                    geom['vza'] = ds['obs'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2], 2]
+                    geom['saa'] = ds['obs'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2], 3]
+                    geom['sza'] = ds['obs'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2], 4]
 
         ## use centre date/time
         dt0 = dateutil.parser.parse(meta['time_coverage_start'])
@@ -114,7 +132,7 @@ def l1_convert(inputfile, output=None, settings = None):
         clat = np.nanmedian(loc['lat'])
         spos = ac.shared.sun_position(dt, clon, clat)
         #cossza = np.cos(np.radians(spos['zenith']))
-        cossza = np.cos(np.radians(geom['sza']))
+        #cossza = np.cos(np.radians(geom['sza']))
         d = spos['distance']
 
         ## output attributes
@@ -122,7 +140,7 @@ def l1_convert(inputfile, output=None, settings = None):
         gatts['satellite'] = meta['platform']
         gatts['instrument'] = meta['instrument']
         gatts['sensor'] = '{}_{}'.format(gatts['satellite'], gatts['instrument'])
-        gatts['acolite_file_type'] = 'L1R'
+        gatts['acolite_file_type'] = acolite_file_type
         gatts['isodate'] = dt.isoformat()
 
         ## centre sun position
@@ -131,14 +149,16 @@ def l1_convert(inputfile, output=None, settings = None):
 
         #gatts['sza'] = spos['zenith'][0]
         #gatts['saa'] = spos['azimuth'][0]
-        gatts['sza'] = np.nanmean(geom['sza'])
-        gatts['saa'] = np.nanmean(geom['saa'])
-        gatts['mus'] = np.cos(np.radians(gatts['sza']))
-        gatts['vza'] = np.nanmean(geom['vza'])
-        gatts['vaa'] = np.nanmean(geom['vaa'])
+        if level == 1:
+            cossza = np.cos(np.radians(geom['sza']))
+            gatts['sza'] = np.nanmean(geom['sza'])
+            gatts['saa'] = np.nanmean(geom['saa'])
+            gatts['mus'] = np.cos(np.radians(gatts['sza']))
+            gatts['vza'] = np.nanmean(geom['vza'])
+            gatts['vaa'] = np.nanmean(geom['vaa'])
 
-        gatts['raa'] = np.abs(gatts['saa']-gatts['vaa'])
-        while gatts['raa'] > 180: gatts['raa'] = np.abs(gatts['raa']-360)
+            gatts['raa'] = np.abs(gatts['saa']-gatts['vaa'])
+            while gatts['raa'] > 180: gatts['raa'] = np.abs(gatts['raa']-360)
 
         ## create band dataset
         band_names = ['{}'.format(b) for b in range(0, len(band_data['wavelengths']))]
@@ -177,7 +197,7 @@ def l1_convert(inputfile, output=None, settings = None):
             gemo.write('lat', loc['lat'])
             if setu['verbosity']  > 1: print('Wrote lat ({})'.format(loc['lat'].shape))
 
-        if setu['output_geometry']:
+        if (setu['output_geometry']) & (level == 1):
             if setu['verbosity'] > 1: print('Writing geometry')
             for k in geom:
                 gemo.write(k, geom[k])
@@ -186,8 +206,13 @@ def l1_convert(inputfile, output=None, settings = None):
         ## read radiance data
         setu['hyper_read_cube'] = True
         if setu['hyper_read_cube']:
-            if setu['verbosity'] > 1: print('Reading radiance cube')
-            data, att = ac.shared.nc_data(rad_file, 'radiance', sub = sub, axis_3d = 2, attributes = True)
+            if level == 1:
+                if setu['verbosity'] > 1: print('Reading radiance cube')
+                data, att = ac.shared.nc_data(rad_file, 'radiance', sub = sub, axis_3d = 2, attributes = True)
+            if level == 2:
+                if setu['verbosity'] > 1: print('Reading reflectance cube')
+                data, att = ac.shared.nc_data(rad_file, 'reflectance', sub = sub, axis_3d = 2, attributes = True)
+
             print(data.shape)
 
         ## run through bands and store rhot
@@ -195,23 +220,30 @@ def l1_convert(inputfile, output=None, settings = None):
             ## get dataset attributes
             ds_att = {k:bands[b][k] for k in bands[b] if k not in ['rsr']}
 
-            ## copy radiance
-            if setu['hyper_read_cube']:
-                cdata_radiance = data[:,:,bi]
+            if level == 1:
+                ## copy radiance
+                if setu['hyper_read_cube']:
+                    cdata_radiance = data[:,:,bi]
 
-            if setu['output_lt']:
-                ## write toa radiance
-                gemo.write('Lt_{}'.format(bands[b]['wave_name']), cdata_radiance, ds_att = ds_att)
-                print('Wrote Lt_{}'.format(bands[b]['wave_name']))
+                if setu['output_lt']:
+                    ## write toa radiance
+                    gemo.write('Lt_{}'.format(bands[b]['wave_name']), cdata_radiance, ds_att = ds_att)
+                    print('Wrote Lt_{}'.format(bands[b]['wave_name']))
 
-            ## compute reflectance
-            cdata = cdata_radiance * (np.pi * d * d) / (bands[b]['f0'] / 10 * cossza)
-            cdata_radiance = None
+                ## compute reflectance
+                cdata = cdata_radiance * (np.pi * d * d) / (bands[b]['f0'] / 10 * cossza)
+                cdata_radiance = None
+                opar = 'rhot_{}'.format(bands[b]['wave_name'])
+            elif level == 2:
+                ## copy radiance
+                if setu['hyper_read_cube']:
+                    cdata = data[:,:,bi]
+                opar = 'rhos_{}'.format(bands[b]['wave_name'])
 
             ## write toa reflectance
-            gemo.write('rhot_{}'.format(bands[b]['wave_name']), cdata, ds_att = ds_att)
+            gemo.write(opar, cdata, ds_att = ds_att)
             cdata = None
-            print('Wrote rhot_{}'.format(bands[b]['wave_name']))
+            print('Wrote {}'.format(opar))
         gemo.close()
         print('Wrote {}'.format(ofile))
         ofiles.append(ofile)

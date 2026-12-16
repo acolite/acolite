@@ -461,7 +461,7 @@ def identify_bundle(bundle, input_type = None, output = None):
         ## EMIT
         try:
             meta = ac.shared.nc_gatts(bundle)
-            if (meta['instrument'] == 'EMIT') & ('L1B' in meta['title']):
+            if (meta['instrument'] == 'EMIT') & (('L1B' in meta['title']) | ('L2A' in meta['title'])):
                 input_type = 'EMIT'
                 break ## exit loop
         except:
