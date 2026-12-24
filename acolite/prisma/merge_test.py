@@ -79,8 +79,6 @@ def merge_test(bundles, limit = None, max_time_diff_sec = 5):
             sub = ac.shared.geolocation_sub(lat_merged, lon_merged, limit)
 
             if sub is not None:
-                print(sub)
-                print(data_shape_merged)
                 ## limit to merged data extents
                 if sub[0] < 0: sub[0] = 0
                 if sub[1] < 0: sub[1] = 0
