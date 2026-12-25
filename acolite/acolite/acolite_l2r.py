@@ -30,6 +30,7 @@
 ##                2025-07-07 (QV) don't do model selection if only one model is used
 ##                2025-10-06 (QV) added dsf_aot_option=ancillary and dsf_aot_option=ancillary_fixed
 ##                2026-04-13 (QV) added glint angle check for automatic glint correction
+##                2026-12-25 (QV) fix for S2 ozone conversion
 
 def acolite_l2r(gem,
                 output = None,
@@ -204,7 +205,7 @@ def acolite_l2r(gem,
             if 'AUX_ECMWFT_msl_values' in gem.gatts:
                 gem.gatts['pressure'] = gem.gatts['AUX_ECMWFT_msl_values'][int(len(gem.gatts['AUX_ECMWFT_msl_values'])/2)]/100 # convert from Pa to hPa
             if 'AUX_ECMWFT_tco3_values' in gem.gatts:
-                gem.gatts['uoz'] = gem.gatts['AUX_ECMWFT_tco3_values'][int(len(gem.gatts['AUX_ECMWFT_tco3_values'])/2)] ** -1 * 0.0021415 # convert from kg/m2 to cm-atm
+                gem.gatts['uoz'] = gem.gatts['AUX_ECMWFT_tco3_values'][int(len(gem.gatts['AUX_ECMWFT_tco3_values'])/2)] / 0.021415 # convert from kg/m2 to cm-atm
             if 'AUX_ECMWFT_tcwv_values' in gem.gatts:
                 gem.gatts['uwv'] = gem.gatts['AUX_ECMWFT_tcwv_values'][int(len(gem.gatts['AUX_ECMWFT_tcwv_values'])/2)]/10 # convert from kg/m2 to g/cm2
             if 'AUX_ECMWFT__0u_values' in gem.gatts and 'AUX_ECMWFT__0v_values' in gem.gatts:  # S2Resampling, msiresampling
@@ -238,7 +239,7 @@ def acolite_l2r(gem,
                     lndi = scipy.interpolate.LinearNDInterpolator((gem.gatts['AUX_{}_longitudes'.format(aux_par)],
                                                                    gem.gatts['AUX_{}_latitudes'.format(aux_par)]),
                                                                    gem.gatts['AUX_{}_values'.format(aux_par)])
-                    gem.gatts['uoz'] = lndi(clon, clat)**-1 * 0.0021415 # convert from kg/m2 to cm-atm
+                    gem.gatts['uoz'] = lndi(clon, clat) / 0.021415 # convert from kg/m2 to cm-atm
                     del lndi
                 ## water vapour
                 aux_par = 'ECMWFT_tcwv'
