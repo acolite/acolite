@@ -3,7 +3,7 @@
 ##
 ## written by Quinten Vanhellemont, RBINS
 ## 2026-12-24
-## modifications:
+## modifications: 2026-12-25 (QV) fixed crop in location
 
 def merge_test(bundles, limit = None, max_time_diff_sec = 5):
     import os, h5py, dateutil.parser
@@ -34,10 +34,10 @@ def merge_test(bundles, limit = None, max_time_diff_sec = 5):
 
     ## do merging
     if merge:
-        bundles = [bundles[bi] for bi in sort_bundles]
+        bundles_ = [bundles[bi] for bi in sort_bundles]
         data_shapes = []
 
-        for bi, bundle in enumerate(bundles):
+        for bi, bundle in enumerate(bundles_):
             bn = os.path.basename(bundle)
 
             src = 'HCO' ## coregistered radiance cube
@@ -109,7 +109,7 @@ def merge_test(bundles, limit = None, max_time_diff_sec = 5):
             if len(si[0]) == 0: continue ## if bundle does not cover limit
             sort_bundles_out.append(sort_bundles[bi])
 
-            cropi = si[1][0]-scene_offsets[bi], si[1][-1]+1-scene_offsets[bi]+1, si[0][0], si[0][-1] ## for hstacked data
+            cropi = si[1][0]-scene_offsets[bi], si[1][-1]-scene_offsets[bi]+1, si[0][0], si[0][-1]+1 ## for hstacked data
             crop_in.append(cropi)
 
             ## index range in output region
