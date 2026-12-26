@@ -12,6 +12,7 @@
 ##                2025-01-30 (QV) moved polygon limit
 ##                2025-02-04 (QV) improved settings handling
 ##                2025-02-10 (QV) cleaned up settings use, output naming
+##                2026-12-26 (QV) added tile merging
 
 def l1_convert(inputfile, output=None, settings = None):
     import numpy as np
@@ -24,7 +25,9 @@ def l1_convert(inputfile, output=None, settings = None):
     ## additional run settings
     if settings is not None:
         settings = ac.acolite.settings.parse(settings)
-        for k in settings: setu[k] = settings[k]
+        for k in settings:
+            setu[k] = settings[k]
+            ac.settings['user'][k] = settings[k]
     ## end additional run settings
 
     sensor = 'PRISMA'
@@ -51,11 +54,29 @@ def l1_convert(inputfile, output=None, settings = None):
     ## get F0 for radiance -> reflectance computation
     f0 = ac.shared.f0_get(f0_dataset=setu['solar_irradiance_reference'])
 
-    ofiles = []
-    for file in inputfile:
-        if output is None: output = os.path.dirname(file)
+    if setu['merge_tiles'] & (nscenes == 1):
+        if setu['verbosity'] > 1: print('One scene provided, and merge_tiles=True. Setting merge_tiles=False.')
+        setu['merge_tiles'] = False
+        ac.settings['run']['merge_tiles'] = False
 
-        #f = h5py.File(file, mode='r')
+    ## test if we need to merge
+    if setu['merge_tiles']:
+        if setu['verbosity'] > 1: print('Testing whether {} scene{} can be merged'.format(nscenes, '' if nscenes==1 else 's'))
+        ret = ac.prisma.merge_test(inputfile, limit = setu['limit'])
+        if ret is None: ## return with no result
+            return(ofiles, setu)
+        else: ## unpack returns
+            sub_merged, data_shape_merged, sort_bundles, crop_in, crop_out = ret
+            inputfile = [inputfile[bi] for bi in sort_bundles]
+            if len(inputfile) == 1:
+                if setu['verbosity'] > 1: print('One scene covers ROI, setting merge_tiles=False.')
+                setu['merge_tiles'] = False
+                ac.settings['run']['merge_tiles'] = False
+    ## end merge test
+
+    ofiles = []
+    for bi, file in enumerate(inputfile):
+        if output is None: output = os.path.dirname(file)
         h5_gatts = ac.prisma.attributes(file)
 
         waves_vnir = h5_gatts['List_Cw_Vnir']
@@ -84,12 +105,6 @@ def l1_convert(inputfile, output=None, settings = None):
         band_rsr = {}
         for b in rsr_vnir: band_rsr[b] = {'wave': rsr_vnir[b][0]/1000, 'response': rsr_vnir[b][1]}
         for b in rsr_swir: band_rsr[b] = {'wave': rsr_swir[b][0]/1000, 'response': rsr_swir[b][1]}
-
-        ## use same rsr as acolite_l2r
-        #rsr = ac.shared.rsr_hyper(gatts['band_waves'], gatts['band_widths'], step=0.1)
-        # rsrd = ac.shared.rsr_dict(rsrd={sensor:{'rsr':band_rsr}})
-        # waves = [rsrd[sensor]['wave_nm'][b] for b in band_names]
-        # waves_names = [rsrd[sensor]['wave_name'][b] for b in band_names]
 
         idx = np.argsort(waves)
         f0d = ac.shared.rsr_convolute_dict(f0['wave']/1000, f0['data'], band_rsr)
@@ -145,96 +160,221 @@ def l1_convert(inputfile, output=None, settings = None):
             continue
 
         ## read geolocation
-        with h5py.File(file, mode='r') as f:
-            lat = f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Geolocation Fields'][lat_key][:]
-            lon = f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Geolocation Fields'][lon_key][:]
-            lat[lat>=mask_value] = np.nan
-            lon[lon>=mask_value] = np.nan
-        sub = None
-        if setu['limit'] is not None:
-            sub = ac.shared.geolocation_sub(lat, lon, setu['limit'])
-            if sub is None:
-                print('Limit outside of scene {}'.format(file))
-                continue
-            ## crop to sub
-            lat = lat[sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
-            lon = lon[sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
+        if setu['merge_tiles']:
+            if bi == 0: ## create empty lat lon arrays for merged dimensions
+                lat = np.zeros((sub_merged[3], sub_merged[2]))
+                lon = np.zeros((sub_merged[3], sub_merged[2]))
+            ## read geolocation
+            with h5py.File(file, mode = 'r') as f:
+                lat_ = f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Geolocation Fields'][lat_key][crop_in[bi][2]:crop_in[bi][3], crop_in[bi][0]:crop_in[bi][1]]
+                lon_ = f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Geolocation Fields'][lon_key][crop_in[bi][2]:crop_in[bi][3], crop_in[bi][0]:crop_in[bi][1]]
+                lat_[lat_ >= mask_value] = np.nan
+                lon_[lon_ >= mask_value] = np.nan
+            ## store in merged arrays
+            lat[crop_out[bi][2]:crop_out[bi][3], crop_out[bi][0]:crop_out[bi][1]] = lat_
+            lon[crop_out[bi][2]:crop_out[bi][3], crop_out[bi][0]:crop_out[bi][1]] = lon_
+        else:
+            ## no merging
+            with h5py.File(file, mode='r') as f:
+                lat = f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Geolocation Fields'][lat_key][:]
+                lon = f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Geolocation Fields'][lon_key][:]
+                lat[lat>=mask_value] = np.nan
+                lon[lon>=mask_value] = np.nan
+
+            sub = None
+            if setu['limit'] is not None:
+                sub = ac.shared.geolocation_sub(lat, lon, setu['limit'])
+                if sub is None:
+                    print('Limit outside of scene {}'.format(file))
+                    continue
+                ## crop to sub
+                lat = lat[sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
+                lon = lon[sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
         ## end read geolocation
 
         ## read geometry
-        vza, vaa, sza, saa, raa = None, None, None, None, None
-        with h5py.File(l2file, mode='r') as f:
-            ## L1G format
+        if setu['merge_tiles']:
+            if bi == 0: ## create empty geometry arrays for merged dimensions
+                vza = np.zeros((sub_merged[3], sub_merged[2]))
+                vaa = np.zeros((sub_merged[3], sub_merged[2]))
+                sza = np.zeros((sub_merged[3], sub_merged[2]))
+                saa = np.zeros((sub_merged[3], sub_merged[2]))
+                raa = np.zeros((sub_merged[3], sub_merged[2]))
+                dem = np.zeros((sub_merged[3], sub_merged[2]))
+
+            ## read geometry
             if l1g:
-                if sub is None:
-                    vza = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Sensor_Zenith_Angle'][:]
-                    vaa = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Sensor_Azimuth_Angle'][:]
-                    sza = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Solar_Zenith_Angle'][:]
-                    saa = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Solar_Azimuth_Angle'][:]
-                else:
-                    vza = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Sensor_Zenith_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
-                    vaa = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Sensor_Azimuth_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
-                    sza = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Solar_Zenith_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
-                    saa = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Solar_Azimuth_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
+                with h5py.File(l2file, mode = 'r') as f:
+                    vza_ = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Sensor_Zenith_Angle'][crop_in[bi][2]:crop_in[bi][3], crop_in[bi][0]:crop_in[bi][1]]
+                    vaa_ = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Sensor_Azimuth_Angle'][crop_in[bi][2]:crop_in[bi][3], crop_in[bi][0]:crop_in[bi][1]]
+                    sza_ = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Solar_Zenith_Angle'][crop_in[bi][2]:crop_in[bi][3], crop_in[bi][0]:crop_in[bi][1]]
+                    saa_ = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Solar_Azimuth_Angle'][crop_in[bi][2]:crop_in[bi][3], crop_in[bi][0]:crop_in[bi][1]]
+                    dem_ = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Terrain Fields']['DEM'][crop_in[bi][2]:crop_in[bi][3], crop_in[bi][0]:crop_in[bi][1]]
+                    dem_[dem_>=mask_value] = np.nan
 
-                ## apply mask
-                vza[vza>=mask_value] = np.nan
-                sza[sza>=mask_value] = np.nan
-                saa[saa>=mask_value] = np.nan
-                vaa[vaa>=mask_value] = np.nan
+                ## compute raa
+                raa_ = np.abs(saa_ - vaa_)
+                raa_[raa_>180] = 360 - raa_[raa_>180]
 
-                ## compute relative azimuth
-                raa = np.abs(saa - vaa)
-                raa[raa>180] = 360 - raa[raa>180]
-
-                ## get DEM data
-                if sub is None:
-                    dem = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Terrain Fields']['DEM'][:]
-                else:
-                    dem = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Terrain Fields']['DEM'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
-                dem[dem>=mask_value] = np.nan
+                ## store in merged arrays
+                vaa[crop_out[bi][2]:crop_out[bi][3], crop_out[bi][0]:crop_out[bi][1]] = vaa_
+                saa[crop_out[bi][2]:crop_out[bi][3], crop_out[bi][0]:crop_out[bi][1]] = saa_
+                raa[crop_out[bi][2]:crop_out[bi][3], crop_out[bi][0]:crop_out[bi][1]] = raa_
+                dem[crop_out[bi][2]:crop_out[bi][3], crop_out[bi][0]:crop_out[bi][1]] = dem_
+                vza[crop_out[bi][2]:crop_out[bi][3], crop_out[bi][0]:crop_out[bi][1]] = vza_
+                sza[crop_out[bi][2]:crop_out[bi][3], crop_out[bi][0]:crop_out[bi][1]] = sza_
             else:
-                if sub is None:
-                    vza = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Observing_Angle'][:]
-                    raa = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Rel_Azimuth_Angle'][:]
-                    sza = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Solar_Zenith_Angle'][:]
-                else:
-                    vza = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Observing_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
-                    raa = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Rel_Azimuth_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
-                    sza = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Solar_Zenith_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
+                vaa, saa = None, None
+                with h5py.File(l2file, mode = 'r') as f:
+                    vza_ = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Observing_Angle'][crop_in[bi][2]:crop_in[bi][3], crop_in[bi][0]:crop_in[bi][1]]
+                    raa_ = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Rel_Azimuth_Angle'][crop_in[bi][2]:crop_in[bi][3], crop_in[bi][0]:crop_in[bi][1]]
+                    sza_ = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Solar_Zenith_Angle'][crop_in[bi][2]:crop_in[bi][3], crop_in[bi][0]:crop_in[bi][1]]
+                ## store in merged arrays
+                raa[crop_out[bi][2]:crop_out[bi][3], crop_out[bi][0]:crop_out[bi][1]] = raa_
+                vza[crop_out[bi][2]:crop_out[bi][3], crop_out[bi][0]:crop_out[bi][1]] = vza_
+                sza[crop_out[bi][2]:crop_out[bi][3], crop_out[bi][0]:crop_out[bi][1]] = sza_
+        else:
+            vza, vaa, sza, saa, raa = None, None, None, None, None
+            with h5py.File(l2file, mode='r') as f:
+                ## L1G format
+                if l1g:
+                    if sub is None:
+                        vza = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Sensor_Zenith_Angle'][:]
+                        vaa = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Sensor_Azimuth_Angle'][:]
+                        sza = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Solar_Zenith_Angle'][:]
+                        saa = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Solar_Azimuth_Angle'][:]
+                    else:
+                        vza = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Sensor_Zenith_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
+                        vaa = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Sensor_Azimuth_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
+                        sza = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Solar_Zenith_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
+                        saa = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Geometric Fields']['Solar_Azimuth_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
 
+                    ## apply mask
+                    vza[vza>=mask_value] = np.nan
+                    sza[sza>=mask_value] = np.nan
+                    saa[saa>=mask_value] = np.nan
+                    vaa[vaa>=mask_value] = np.nan
+
+                    ## compute relative azimuth
+                    raa = np.abs(saa - vaa)
+                    raa[raa>180] = 360 - raa[raa>180]
+
+                    ## get DEM data
+                    if sub is None:
+                        dem = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Terrain Fields']['DEM'][:]
+                    else:
+                        dem = f['HDFEOS']['SWATHS']['PRS_L1_HCO']['Terrain Fields']['DEM'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
+                    dem[dem>=mask_value] = np.nan
+                else:
+                    if sub is None:
+                        vza = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Observing_Angle'][:]
+                        raa = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Rel_Azimuth_Angle'][:]
+                        sza = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Solar_Zenith_Angle'][:]
+                    else:
+                        vza = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Observing_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
+                        raa = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Rel_Azimuth_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
+                        sza = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Geometric Fields']['Solar_Zenith_Angle'][sub[1]:sub[1]+sub[3], sub[0]:sub[0]+sub[2]]
+        ## end read geometry
+
+        ## read image cubes
+        if (setu['merge_tiles']):
+            if bi == 0: ## create empty cubes
+                vnir_data = np.zeros([sub_merged[3],len(h5_gatts['List_Cw_Vnir']), sub_merged[2]])
+                swir_data = np.zeros([sub_merged[3],len(h5_gatts['List_Cw_Swir']), sub_merged[2]])
+
+            ## read cubes
+            with h5py.File(file, mode = 'r') as f:
+                vnir_data_ = h5_gatts['Offset_Vnir'] + f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Data Fields']['VNIR_Cube'][crop_in[bi][2]:crop_in[bi][3], :, crop_in[bi][0]:crop_in[bi][1]]/h5_gatts['ScaleFactor_Vnir']
+                swir_data_ = h5_gatts['Offset_Swir'] + f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Data Fields']['SWIR_Cube'][crop_in[bi][2]:crop_in[bi][3], :, crop_in[bi][0]:crop_in[bi][1]]/h5_gatts['ScaleFactor_Swir']
+
+            vnir_data_[vnir_data_ >= mask_value] = np.nan
+            swir_data_[swir_data_ >= mask_value] = np.nan
+
+            ## store in merged dataset
+            vnir_data[crop_out[bi][2]:crop_out[bi][3], :, crop_out[bi][0]:crop_out[bi][1]] = vnir_data_
+            swir_data[crop_out[bi][2]:crop_out[bi][3], :, crop_out[bi][0]:crop_out[bi][1]] = swir_data_
+        else:
+            with h5py.File(file, mode='r') as f:
+                ## read bands in spectral order
+                if read_cube:
+                    if sub is None:
+                        vnir_data = h5_gatts['Offset_Vnir'] + \
+                                    f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Data Fields']['VNIR_Cube'][:]/h5_gatts['ScaleFactor_Vnir']
+                        swir_data = h5_gatts['Offset_Swir'] + \
+                                    f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Data Fields']['SWIR_Cube'][:]/h5_gatts['ScaleFactor_Swir']
+                    else:
+                        vnir_data = h5_gatts['Offset_Vnir'] + \
+                                    f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Data Fields']['VNIR_Cube'][sub[1]:sub[1]+sub[3], :, sub[0]:sub[0]+sub[2]]/h5_gatts['ScaleFactor_Vnir']
+                        swir_data = h5_gatts['Offset_Swir'] + \
+                                    f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Data Fields']['SWIR_Cube'][sub[1]:sub[1]+sub[3], :, sub[0]:sub[0]+sub[2]]/h5_gatts['ScaleFactor_Swir']
+
+                    vnir_data[vnir_data >= mask_value] = np.nan
+                    swir_data[swir_data >= mask_value] = np.nan
+
+                ## read LOS vectors
+                x_ = f['KDP_AUX']['LOS_Vnir'][:,0]
+                y_ = f['KDP_AUX']['LOS_Vnir'][:,1]
+                z_ = f['KDP_AUX']['LOS_Vnir'][:,2]
+        ## end read image cubes
+
+        ## read l2 image cube
+        ## store l2c data
+        if (setu['prisma_store_l2c']) & (read_cube):
+            ## get l2c details for reflectance conversion
+            h5_l2c_gatts = ac.prisma.attributes(l2file)
+            scale_max = h5_l2c_gatts['L2ScaleVnirMax']
+            scale_min = h5_l2c_gatts['L2ScaleVnirMin']
+
+            if setu['merge_tiles']:
+                if bi == 0: ## create empty cubes
+                    vnir_l2c_data = np.zeros([sub_merged[3],len(h5_gatts['List_Cw_Vnir']), sub_merged[2]])
+                    swir_l2c_data = np.zeros([sub_merged[3],len(h5_gatts['List_Cw_Swir']), sub_merged[2]])
+                ##  read in l2 data cube
+                with h5py.File(l2file, mode='r') as f:
+                    vnir_l2c_data_ = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Data Fields']['VNIR_Cube'][crop_in[bi][2]:crop_in[bi][3], :, crop_in[bi][0]:crop_in[bi][1]]
+                    swir_l2c_data_ = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Data Fields']['SWIR_Cube'][crop_in[bi][2]:crop_in[bi][3], :, crop_in[bi][0]:crop_in[bi][1]]
+
+                ## convert to float
+                vnir_l2c_data_ = vnir_l2c_data_.astype(np.float32)
+                swir_l2c_data_ = swir_l2c_data_.astype(np.float32)
+
+                ## rescale data
+                for wi in range(vnir_l2c_data_.shape[1]):
+                    vnir_l2c_data_[:, wi, :] = (scale_min + (vnir_l2c_data_[:, wi, :] * (scale_max - scale_min)) / 65535)
+                for wi in range(swir_l2c_data_.shape[1]):
+                    swir_l2c_data_[:, wi, :] = (scale_min + (swir_l2c_data_[:, wi, :] * (scale_max - scale_min)) / 65535)
+
+                ## store in merged dataset
+                vnir_l2c_data[crop_out[bi][2]:crop_out[bi][3], :, crop_out[bi][0]:crop_out[bi][1]] = vnir_l2c_data_
+                swir_l2c_data[crop_out[bi][2]:crop_out[bi][3], :, crop_out[bi][0]:crop_out[bi][1]] = swir_l2c_data_
+            else:
+                ##  read in l2 data cube
+                with h5py.File(l2file, mode='r') as f:
+                    if sub is None:
+                        vnir_l2c_data = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Data Fields']['VNIR_Cube'][:]
+                        swir_l2c_data = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Data Fields']['SWIR_Cube'][:]
+                    else:
+                        vnir_l2c_data = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Data Fields']['VNIR_Cube'][sub[1]:sub[1]+sub[3], :, sub[0]:sub[0]+sub[2]]
+                        swir_l2c_data = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Data Fields']['SWIR_Cube'][sub[1]:sub[1]+sub[3], :, sub[0]:sub[0]+sub[2]]
+
+                ## convert to float
+                vnir_l2c_data = vnir_l2c_data.astype(np.float32)
+                swir_l2c_data = swir_l2c_data.astype(np.float32)
+
+                ## rescale data
+                for wi in range(vnir_l2c_data.shape[1]):
+                    vnir_l2c_data[:, wi, :] = scale_min + (vnir_l2c_data[:, wi, :] * (scale_max - scale_min)) / 65535
+                for wi in range(swir_l2c_data.shape[1]):
+                    swir_l2c_data[:, wi, :] = scale_min + (swir_l2c_data[:, wi, :] * (scale_max - scale_min)) / 65535
+        ## end read l2 image cube
+
+        ## continue if not last tile to merge
+        if (setu['merge_tiles']) & (bi < len(inputfile)-1): continue
+
+        ## get vza/vaa
         gatts['vza'] = np.nanmean(np.abs(vza))
         gatts['raa'] = np.nanmean(np.abs(raa))
         gatts['sza'] = np.nanmean(np.abs(sza))
-
-        with h5py.File(file, mode='r') as f:
-            ## read bands in spectral order
-            if read_cube:
-                if sub is None:
-                    vnir_data = h5_gatts['Offset_Vnir'] + \
-                                f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Data Fields']['VNIR_Cube'][:]/h5_gatts['ScaleFactor_Vnir']
-                    swir_data = h5_gatts['Offset_Swir'] + \
-                                f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Data Fields']['SWIR_Cube'][:]/h5_gatts['ScaleFactor_Swir']
-                else:
-                    vnir_data = h5_gatts['Offset_Vnir'] + \
-                                f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Data Fields']['VNIR_Cube'][sub[1]:sub[1]+sub[3], :, sub[0]:sub[0]+sub[2]]/h5_gatts['ScaleFactor_Vnir']
-                    swir_data = h5_gatts['Offset_Swir'] + \
-                                f['HDFEOS']['SWATHS']['PRS_L1_{}'.format(src)]['Data Fields']['SWIR_Cube'][sub[1]:sub[1]+sub[3], :, sub[0]:sub[0]+sub[2]]/h5_gatts['ScaleFactor_Swir']
-
-                vnir_data[vnir_data>=mask_value] = np.nan
-                swir_data[swir_data>=mask_value] = np.nan
-
-            ## read LOS vectors
-            x_ = f['KDP_AUX']['LOS_Vnir'][:,0]
-            y_ = f['KDP_AUX']['LOS_Vnir'][:,1]
-            z_ = f['KDP_AUX']['LOS_Vnir'][:,2]
-
-        ## get vza/vaa
-        #dtor = np.pi/180
-        #vza = np.arctan2(y_,x_)/dtor
-        #vaa = np.arctan2(z_,np.sqrt(x_**2+y_**2))/dtor
-        #vza_ave = np.nanmean(np.abs(vza))
-        #vaa_ave = np.nanmean(np.abs(vaa))
         sza_ave = h5_gatts['Sun_zenith_angle']
         saa_ave = h5_gatts['Sun_azimuth_angle']
 
@@ -267,7 +407,8 @@ def l1_convert(inputfile, output=None, settings = None):
 
         ## output file name
         oname  = '{}_{}'.format(gatts['sensor'],  time.strftime('%Y_%m_%d_%H_%M_%S'))
-        if setu['region_name'] != '': oname+='_{}'.format(setu['region_name'])
+        if setu['merge_tiles']: oname += '_merged'
+        if setu['region_name'] != '': oname += '_{}'.format(setu['region_name'])
         ofile = '{}/{}_{}.nc'.format(output, oname, gatts['acolite_file_type'])
         gatts['oname'] = oname
         gatts['ofile'] = ofile
@@ -310,12 +451,14 @@ def l1_convert(inputfile, output=None, settings = None):
 
             if dem is not None:
                 gemo.write('dem', np.flip(np.rot90(dem)))
+        ## end write geometry
 
-        ## store l2c data
-        if setu['prisma_store_l2c'] & read_cube:
+        ## set up l2c file
+        if setu['prisma_store_l2c']:
             if setu['prisma_store_l2c_separate_file']:
                 oname_l2c  = '{}_{}'.format('PRISMA',  time.strftime('%Y_%m_%d_%H_%M_%S'))
-                if setu['region_name'] != '': oname_l2c+='_{}'.format(setu['region_name'])
+                if setu['merge_tiles']: oname_l2c += '_merged'
+                if setu['region_name'] != '': oname_l2c += '_{}'.format(setu['region_name'])
                 ofile_l2c = '{}/{}_L2C.nc'.format(output, oname_l2c)
                 gemo_l2c = ac.gem.gem(ofile_l2c, new=True)
                 gemo_l2c.gatts = {k: gatts[k] for k in gatts}
@@ -328,20 +471,7 @@ def l1_convert(inputfile, output=None, settings = None):
                 lon = None
             else:
                 ofile_l2c = '{}'.format(ofile)
-
-            ## get l2c details for reflectance conversion
-            h5_l2c_gatts = ac.prisma.attributes(l2file)
-            scale_max = h5_l2c_gatts['L2ScaleVnirMax']
-            scale_min = h5_l2c_gatts['L2ScaleVnirMin']
-
-            ##  read in data cube
-            with h5py.File(l2file, mode='r') as f:
-                if sub is None:
-                    vnir_l2c_data = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Data Fields']['VNIR_Cube'][:]
-                    swir_l2c_data = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Data Fields']['SWIR_Cube'][:]
-                else:
-                    vnir_l2c_data = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Data Fields']['VNIR_Cube'][sub[1]:sub[1]+sub[3], :, sub[0]:sub[0]+sub[2]]
-                    swir_l2c_data = f['HDFEOS']['SWATHS']['PRS_L2C_HCO']['Data Fields']['SWIR_Cube'][sub[1]:sub[1]+sub[3], :, sub[0]:sub[0]+sub[2]]
+        ## end l2c file
 
         ## write TOA data
         for bi, b in enumerate(bands):
@@ -353,8 +483,7 @@ def l1_convert(inputfile, output=None, settings = None):
                 if read_cube:
                     cdata_radiance = vnir_data[:,wi,:]
                     cdata = cdata_radiance * (np.pi * d * d) / (bands[b]['f0'] * cossza)
-                    if setu['prisma_store_l2c']:
-                        cdata_l2c = scale_min + (vnir_l2c_data[:, wi, :] * (scale_max - scale_min)) / 65535
+                    if setu['prisma_store_l2c']: cdata_l2c = vnir_l2c_data[:, wi, :]
                 else:
                     if sub is None:
                         cdata_radiance = h5_gatts['Offset_Vnir'] + \
@@ -368,8 +497,7 @@ def l1_convert(inputfile, output=None, settings = None):
                 if read_cube:
                     cdata_radiance = swir_data[:,wi,:]
                     cdata = cdata_radiance * (np.pi * d * d) / (bands[b]['f0'] * cossza)
-                    if setu['prisma_store_l2c']:
-                        cdata_l2c = scale_min + (swir_l2c_data[:, wi, :] * (scale_max - scale_min)) / 65535
+                    if setu['prisma_store_l2c']: cdata_l2c = swir_l2c_data[:, wi, :]
                 else:
                     if sub is None:
                         cdata_radiance = h5_gatts['Offset_Swir'] + \
